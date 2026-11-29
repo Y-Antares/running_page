@@ -162,7 +162,7 @@ def parse_raw_data_to_nametuple(
         ):
             if with_gpx:
                 gpx_data = parse_points_to_gpx(
-                    run_points_data_gpx, start_time, KEEP2STRAVA[run_data["dataType"]]
+                    run_data,run_points_data_gpx,KEEP2STRAVA[run_data["dataType"]],
                 )
                 elevation_gain = gpx_data.get_uphill_downhill().uphill
                 if str(keep_id) not in old_gpx_ids:
@@ -256,10 +256,22 @@ def get_all_keep_tracks(
     return tracks
 
 
-def parse_points_to_gpx(run_points_data, start_time, sport_type):
-    """将 Keep 轨迹点转换为 GPX，start_time 是活动开始时的 Unix 毫秒时间戳。"""
+def parse_points_to_gpx(run_data, run_points_data, sport_type):
+    """Convert Keep track points to GPX with validated UTC timestamps."""
+    start_ms = int(run_data["startTime"])
+    end_ms = int(run_data["endTime"])
+    activity_id = run_data.get("id", "<unknown>")
+    if end_ms < start_ms:
+        raise ValueError(f"Keep activity {activity_id}: endTime precedes startTime")
+
+    # Allow one second for rounding at the activity boundaries.
+    lower_ms = start_ms - 1000
+    upper_ms = end_ms + 1000
+    previous_ms = lower_ms
+
     gpx = gpxpy.gpx.GPX()
-    gpx.nsmap["gpxtpx"] = "http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+    namespace = "http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+    gpx.nsmap["gpxtpx"] = namespace
 
     track = gpxpy.gpx.GPXTrack()
     track.name = "gpx from keep"
@@ -269,20 +281,26 @@ def parse_points_to_gpx(run_points_data, start_time, sport_type):
     segment = gpxpy.gpx.GPXTrackSegment()
     track.segments.append(segment)
 
-    for point in run_points_data:
+    for index, point in enumerate(run_points_data, start=1):
         stamp = int(point["timestamp"])
+        candidates = {
+            start_ms + stamp * 100,  # Relative deciseconds
+            stamp * 100,             # Unix deciseconds
+            stamp,                   # Unix milliseconds
+        }
+        valid_times = [
+            candidate
+            for candidate in candidates
+            if previous_ms <= candidate <= upper_ms
+        ]
+        if len(valid_times) != 1:
+            raise ValueError(
+                f"Keep activity {activity_id}, point {index}: "
+                f"timestamp {stamp} has {len(valid_times)} valid interpretations"
+            )
 
-        # 同一条轨迹中也可能混用时间格式，因此逐点换算。
-        # 三个候选值统一为 Unix 毫秒，取最接近本次活动开始时间的一个。
-        point_ms = min(
-            (
-                start_time + stamp * 100,  # 相对开始时间，单位为 0.1 秒
-                stamp * 100,               # Unix 时间戳，单位为 0.1 秒
-                stamp,                     # Unix 时间戳，单位为毫秒
-            ),
-            key=lambda candidate: abs(candidate - start_time),
-        )
-
+        point_ms = valid_times[0]
+        previous_ms = point_ms
         track_point = gpxpy.gpx.GPXTrackPoint(
             latitude=point["latitude"],
             longitude=point["longitude"],
@@ -291,7 +309,6 @@ def parse_points_to_gpx(run_points_data, start_time, sport_type):
         )
 
         if point.get("hr") is not None:
-            namespace = gpx.nsmap["gpxtpx"]
             extension = ET.Element(f"{{{namespace}}}TrackPointExtension")
             ET.SubElement(extension, f"{{{namespace}}}hr").text = str(point["hr"])
             track_point.extensions.append(extension)
@@ -299,7 +316,6 @@ def parse_points_to_gpx(run_points_data, start_time, sport_type):
         segment.points.append(track_point)
 
     return gpx
-
 
 def parse_points_to_tcx(run_data, run_points_data, sport_type):
     """
