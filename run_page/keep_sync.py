@@ -162,7 +162,9 @@ def parse_raw_data_to_nametuple(
         ):
             if with_gpx:
                 gpx_data = parse_points_to_gpx(
-                    run_data,run_points_data_gpx,KEEP2STRAVA[run_data["dataType"]],
+                    run_data,
+                    run_points_data_gpx,
+                    KEEP2STRAVA[run_data["dataType"]],
                 )
                 elevation_gain = gpx_data.get_uphill_downhill().uphill
                 if str(keep_id) not in old_gpx_ids:
@@ -285,8 +287,8 @@ def parse_points_to_gpx(run_data, run_points_data, sport_type):
         stamp = int(point["timestamp"])
         candidates = {
             start_ms + stamp * 100,  # Relative deciseconds
-            stamp * 100,             # Unix deciseconds
-            stamp,                   # Unix milliseconds
+            stamp * 100,  # Unix deciseconds
+            stamp,  # Unix milliseconds
         }
         valid_times = [
             candidate
@@ -316,6 +318,7 @@ def parse_points_to_gpx(run_data, run_points_data, sport_type):
         segment.points.append(track_point)
 
     return gpx
+
 
 def parse_points_to_tcx(run_data, run_points_data, sport_type):
     """
