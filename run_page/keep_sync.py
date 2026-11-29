@@ -257,65 +257,47 @@ def get_all_keep_tracks(
 
 
 def parse_points_to_gpx(run_points_data, start_time, sport_type):
-    """
-    Convert run points data to GPX format.
-
-    Args:
-        run_id (str): The ID of the run.
-        run_points_data (list of dict): A list of run data points.
-        start_time (int): The start time for adjusting timestamps. Note that the unit of the start_time is millisecond
-
-    Returns:
-        gpx_data (str): GPX data in string format.
-    """
-    points_dict_list = []
-    # early timestamp fields in keep's data stands for delta time, but in newly data timestamp field stands for exactly time,
-    # so it doesn't need to plus extra start_time
-    if (
-        run_points_data
-        and run_points_data[0]["timestamp"] > TIMESTAMP_THRESHOLD_IN_DECISECOND
-    ):
-        start_time = 0
-
-    for point in run_points_data:
-        points_dict = {
-            "latitude": point["latitude"],
-            "longitude": point["longitude"],
-            # note that the timestamp of a point is decisecond(分秒)
-            "time": datetime.fromtimestamp(
-                (start_time // 1000 + point["timestamp"] // 10),
-                tz=UTC,
-            ),
-            "elevation": point.get("altitude"),
-            "hr": point.get("hr"),
-        }
-        points_dict_list.append(points_dict)
+    """将 Keep 轨迹点转换为 GPX，start_time 是活动开始时的 Unix 毫秒时间戳。"""
     gpx = gpxpy.gpx.GPX()
     gpx.nsmap["gpxtpx"] = "http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
-    gpx_track = gpxpy.gpx.GPXTrack()
-    gpx_track.name = "gpx from keep"
-    gpx_track.type = sport_type
-    gpx.tracks.append(gpx_track)
 
-    # Create first segment in our GPX track:
-    gpx_segment = gpxpy.gpx.GPXTrackSegment()
-    gpx_track.segments.append(gpx_segment)
-    for p in points_dict_list:
-        point = gpxpy.gpx.GPXTrackPoint(
-            latitude=p["latitude"],
-            longitude=p["longitude"],
-            time=p["time"],
-            elevation=p.get("elevation"),
+    track = gpxpy.gpx.GPXTrack()
+    track.name = "gpx from keep"
+    track.type = sport_type
+    gpx.tracks.append(track)
+
+    segment = gpxpy.gpx.GPXTrackSegment()
+    track.segments.append(segment)
+
+    for point in run_points_data:
+        stamp = int(point["timestamp"])
+
+        # 同一条轨迹中也可能混用时间格式，因此逐点换算。
+        # 三个候选值统一为 Unix 毫秒，取最接近本次活动开始时间的一个。
+        point_ms = min(
+            (
+                start_time + stamp * 100,  # 相对开始时间，单位为 0.1 秒
+                stamp * 100,               # Unix 时间戳，单位为 0.1 秒
+                stamp,                     # Unix 时间戳，单位为毫秒
+            ),
+            key=lambda candidate: abs(candidate - start_time),
         )
-        if p.get("hr") is not None:
-            gpx_extension_hr = ET.fromstring(
-                f"""<gpxtpx:TrackPointExtension xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
-                    <gpxtpx:hr>{p["hr"]}</gpxtpx:hr>
-                    </gpxtpx:TrackPointExtension>
-                    """
-            )
-            point.extensions.append(gpx_extension_hr)
-        gpx_segment.points.append(point)
+
+        track_point = gpxpy.gpx.GPXTrackPoint(
+            latitude=point["latitude"],
+            longitude=point["longitude"],
+            elevation=point.get("altitude"),
+            time=datetime.fromtimestamp(point_ms / 1000, tz=UTC),
+        )
+
+        if point.get("hr") is not None:
+            namespace = gpx.nsmap["gpxtpx"]
+            extension = ET.Element(f"{{{namespace}}}TrackPointExtension")
+            ET.SubElement(extension, f"{{{namespace}}}hr").text = str(point["hr"])
+            track_point.extensions.append(extension)
+
+        segment.points.append(track_point)
+
     return gpx
 
 
