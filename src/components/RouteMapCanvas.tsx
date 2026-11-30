@@ -40,15 +40,15 @@ export function RouteMapCanvas({
   const styleReadyRef = useRef(false);
   const cameraRef = useRef<mapboxgl.CameraOptions | null>(null);
   const fittedRef = useRef<unknown>(null);
-  const [provider, setProvider] = useState(MAPBOX_TOKEN ? 'mapbox' : 'carto');
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
   );
   const [retry, setRetry] = useState(0);
+  // Use the same MapCN/CARTO basemaps as Classic's MapCN option.
   const style =
-    provider === 'mapbox'
-      ? `mapbox://styles/mapbox/${dark === false ? 'light' : 'dark'}-v11`
-      : `https://basemaps.cartocdn.com/gl/${dark === false ? 'positron' : 'dark-matter'}-gl-style/style.json`;
+    dark === false
+      ? 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+      : 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
   const displayActivity = useMemo(
     () =>
@@ -204,14 +204,9 @@ export function RouteMapCanvas({
     const map = mapRef.current;
     if (!map) return;
     let failed = false;
-    const onError = (event: mapboxgl.ErrorEvent) => {
-      const code = (event.error as Error & { status?: number }).status;
-      if (provider === 'mapbox' && (code === 401 || code === 403)) {
-        setProvider('carto');
-      } else {
-        failed = true;
-        setStatus('error');
-      }
+    const onError = () => {
+      failed = true;
+      setStatus('error');
     };
     const onIdle = () => {
       if (!failed) setStatus('ready');
@@ -235,7 +230,7 @@ export function RouteMapCanvas({
       map.off('idle', onIdle);
       map.off('styledataloading', onLoading);
     };
-  }, [style, provider, retry, zh]);
+  }, [style, retry, zh]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -340,29 +335,17 @@ export function RouteMapCanvas({
               ? zh
                 ? '正在加载地图…'
                 : 'Loading map…'
-              : provider === 'carto'
-                ? zh
-                  ? '备用底图 · CARTO'
-                  : 'Alternative basemap · CARTO'
-                : zh
-                  ? '底图 · Mapbox'
-                  : 'Basemap · Mapbox'}
-        </span>
-        {(status === 'error' || (provider === 'carto' && !!MAPBOX_TOKEN)) && (
-          <button
-            className="route-map-action"
-            onClick={() => {
-              setProvider(MAPBOX_TOKEN ? 'mapbox' : 'carto');
-              setRetry((value) => value + 1);
-            }}
-          >
-            {provider === 'carto' && MAPBOX_TOKEN
-              ? zh
-                ? '重试 Mapbox'
-                : 'Retry Mapbox'
               : zh
-                ? '重试'
-                : 'Retry'}
+                ? '底图 · MapCN'
+                : 'Basemap · MapCN'}
+        </span>
+        {status === 'error' && (
+          <button
+            type="button"
+            className="route-map-action"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            {zh ? '重试' : 'Retry'}
           </button>
         )}
       </div>
