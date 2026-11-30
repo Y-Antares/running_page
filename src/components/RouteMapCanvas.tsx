@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as polyline from '@mapbox/polyline';
@@ -107,14 +114,28 @@ export function RouteMapCanvas({
 
   const fitRoutes = useCallback(() => {
     const map = mapRef.current;
-    if (!map || routeBounds.isEmpty()) return;
-    map.fitBounds(routeBounds, {
-      padding: { top: 35, bottom: 35, left: 35, right: 65 },
+    if (!map || routeBounds.isEmpty()) return false;
+    const { clientWidth, clientHeight } = map.getContainer();
+    if (clientWidth <= 0 || clientHeight <= 0) return false;
+
+    map.resize();
+    const padding = Math.min(
+      35,
+      Math.floor(Math.min(clientWidth, clientHeight) / 4)
+    );
+    const camera = map.cameraForBounds(routeBounds, {
+      padding,
       maxZoom: selectedActivity ? 16 : 13,
+    });
+    if (!camera) return false;
+
+    map.stop().easeTo({
+      ...camera,
       duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ? 0
         : 500,
     });
+    return true;
   }, [routeBounds, selectedActivity]);
 
   const drawRoutes = useCallback(() => {
@@ -146,11 +167,17 @@ export function RouteMapCanvas({
     }
     map.setPaintProperty('routes', 'line-width', selectedActivity ? 3.5 : 2);
     map.setPaintProperty('routes', 'line-opacity', selectedActivity ? 1 : 0.7);
-    if (fittedRef.current !== routes) {
+    if (fittedRef.current !== routes && fitRoutes()) {
       fittedRef.current = routes;
-      fitRoutes();
     }
   }, [routes, selectedActivity, fitRoutes]);
+
+  const drawCurrentRoutes = useEffectEvent(drawRoutes);
+  const fitAfterResize = useEffectEvent(() => {
+    if (styleReadyRef.current && fittedRef.current !== routes && fitRoutes()) {
+      fittedRef.current = routes;
+    }
+  });
 
   useEffect(() => {
     if (!containerRef.current || !panelRef.current) return;
@@ -183,7 +210,10 @@ export function RouteMapCanvas({
       new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 90 }),
       'bottom-left'
     );
-    const observer = new ResizeObserver(() => map.resize());
+    const observer = new ResizeObserver(() => {
+      map.resize();
+      fitAfterResize();
+    });
     observer.observe(containerRef.current);
     return () => {
       cameraRef.current = {
@@ -210,9 +240,14 @@ export function RouteMapCanvas({
       if (!failed) setStatus('ready');
     };
     const onLoading = () => setStatus('loading');
+    const onStyleLoad = () => {
+      styleReadyRef.current = true;
+      drawCurrentRoutes();
+    };
     map.on('error', onError);
     map.on('idle', onIdle);
     map.once('styledataloading', onLoading);
+    map.on('style.load', onStyleLoad);
     styleReadyRef.current = false;
     map.setStyle(style, {
       diff: false,
@@ -225,22 +260,13 @@ export function RouteMapCanvas({
       map.off('error', onError);
       map.off('idle', onIdle);
       map.off('styledataloading', onLoading);
+      map.off('style.load', onStyleLoad);
     };
   }, [style, retry, zh]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    const onStyleLoad = () => {
-      styleReadyRef.current = true;
-      drawRoutes();
-    };
-    map.on('style.load', onStyleLoad);
     drawRoutes();
-    return () => {
-      map.off('style.load', onStyleLoad);
-    };
-  }, [drawRoutes, style, retry, zh]);
+  }, [drawRoutes]);
 
   useEffect(() => {
     let wasFullscreen = document.fullscreenElement === panelRef.current;
