@@ -310,6 +310,18 @@ export const getMapTileVendorStyles = (
   return typeof styles === 'object' ? styles : undefined;
 };
 
+export function resolveMapTileStyle(
+  vendor: string,
+  name: string,
+  token: string
+) {
+  const style = getMapTileVendorStyles(vendor)?.[name];
+  if (!style) return undefined;
+  return vendor === 'maptiler' || vendor === 'stadiamaps'
+    ? style + encodeURIComponent(token)
+    : style;
+}
+
 // Configuration validation
 if (typeof window !== 'undefined') {
   // Validate token requirements

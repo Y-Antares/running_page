@@ -12,6 +12,13 @@ import * as polyline from '@mapbox/polyline';
 import type { Activity } from '../types';
 import { hasRoute, routeForActivity } from '../core/routeFallback';
 import { useLocale } from '../hooks/useLocale';
+import {
+  MAP_TILE_ACCESS_TOKEN,
+  MAP_TILE_STYLE_DARK,
+  MAP_TILE_STYLE_LIGHT,
+  MAP_TILE_VENDOR,
+  resolveMapTileStyle,
+} from '../themes/classic/utils/const';
 import './RouteMap.css';
 
 export interface RouteMapProps {
@@ -50,11 +57,12 @@ export function RouteMapCanvas({
     'loading'
   );
   const [retry, setRetry] = useState(0);
-  // Use the same MapCN/CARTO basemaps as Classic's MapCN option.
-  const style =
-    dark === false
-      ? 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
-      : 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+  const style = resolveMapTileStyle(
+    MAP_TILE_VENDOR,
+    dark === false ? MAP_TILE_STYLE_LIGHT : MAP_TILE_STYLE_DARK,
+    MAP_TILE_ACCESS_TOKEN
+  );
+  const usableStyle = style?.startsWith('https://') ? style : undefined;
 
   const displayActivity = useMemo(
     () =>
@@ -131,9 +139,11 @@ export function RouteMapCanvas({
 
     map.stop().easeTo({
       ...camera,
-      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 0
-        : 500,
+      duration:
+        fittedRef.current === null ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 0
+          : 500,
     });
     return true;
   }, [routeBounds, selectedActivity]);
@@ -231,7 +241,8 @@ export function RouteMapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    let failed = false;
+    let failed = !usableStyle;
+    if (failed) setStatus('error');
     const onError = () => {
       failed = true;
       setStatus('error');
@@ -239,7 +250,9 @@ export function RouteMapCanvas({
     const onIdle = () => {
       if (!failed) setStatus('ready');
     };
-    const onLoading = () => setStatus('loading');
+    const onLoading = () => {
+      if (!failed) setStatus('loading');
+    };
     const onStyleLoad = () => {
       styleReadyRef.current = true;
       drawCurrentRoutes();
@@ -249,7 +262,7 @@ export function RouteMapCanvas({
     map.once('styledataloading', onLoading);
     map.on('style.load', onStyleLoad);
     styleReadyRef.current = false;
-    map.setStyle(style, {
+    map.setStyle(usableStyle ?? { version: 8, sources: {}, layers: [] }, {
       diff: false,
     });
     const timer = window.setTimeout(() => {
@@ -262,7 +275,7 @@ export function RouteMapCanvas({
       map.off('styledataloading', onLoading);
       map.off('style.load', onStyleLoad);
     };
-  }, [style, retry, zh]);
+  }, [usableStyle, retry, zh]);
 
   useEffect(() => {
     drawRoutes();
@@ -358,8 +371,8 @@ export function RouteMapCanvas({
                 ? '正在加载地图…'
                 : 'Loading map…'
               : zh
-                ? '底图 · MapCN'
-                : 'Basemap · MapCN'}
+                ? `底图 · ${MAP_TILE_VENDOR}`
+                : `Basemap · ${MAP_TILE_VENDOR}`}
         </span>
         {status === 'error' && (
           <button

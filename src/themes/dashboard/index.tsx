@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { hasRoute } from '@/core/routeFallback';
 import type { Activity } from '@/types';
 import {
   useFilteredActivities,
@@ -57,9 +58,8 @@ function Dashboard() {
   const { t } = useLocale();
   const [filter] = useState('all' as const);
   const [year, setYear] = useState<number | null>(null);
-  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
-    null
-  );
+  // undefined selects the latest mapped activity. null explicitly selects overview.
+  const [selection, setSelectedActivity] = useState<Activity | null>();
   const [selectedProvince, setSelectedProvince] = useState<string | null>(null);
   const [page, setPage] = useState<Page>(pageFromPath);
 
@@ -80,7 +80,7 @@ function Dashboard() {
 
   const selectProvince = useCallback((province: string | null) => {
     setSelectedProvince(province);
-    setSelectedActivity(null);
+    setSelectedActivity(undefined);
   }, []);
 
   const [currentYear] = useState(() => new Date().getFullYear());
@@ -95,6 +95,20 @@ function Dashboard() {
       (a) => extractProvince(a.location_country) === selectedProvince
     );
   }, [filtered, selectedProvince]);
+
+  const selectedActivity = useMemo(() => {
+    if (selection !== undefined) return selection;
+    let latest: Activity | null = null;
+    for (const activity of provinceFiltered) {
+      if (
+        (!latest || activity.start_date_local > latest.start_date_local) &&
+        hasRoute(activity)
+      ) {
+        latest = activity;
+      }
+    }
+    return latest;
+  }, [provinceFiltered, selection]);
 
   const selectActivity = useCallback(
     (activity: Activity | null) => {
@@ -190,7 +204,7 @@ function Dashboard() {
                   year={year}
                   setYear={(value) => {
                     setYear(value);
-                    setSelectedActivity(null);
+                    setSelectedActivity(undefined);
                     setSelectedProvince(null);
                   }}
                   selectedActivity={selectedActivity}

@@ -8,7 +8,7 @@ import worldGeoJsonUrl from '../static/world.zh.json?url';
 import { getMapThemeFromCurrentTheme } from '../hooks/useTheme';
 import {
   CYCLING_COLOR,
-  getMapTileVendorStyles,
+  resolveMapTileStyle,
   getRuntimeRunColor,
   HIKING_COLOR,
   INDOOR_COLOR,
@@ -174,20 +174,8 @@ export const getBoundsForGeoData = (
   return { longitude, latitude, zoom };
 };
 
-export const getMapStyle = (
-  vendor: string,
-  styleName: string,
-  token: string
-) => {
-  const style = getMapTileVendorStyles(vendor)?.[styleName];
-  if (!style) {
-    return MAP_TILE_STYLES.default;
-  }
-  if (vendor === 'maptiler' || vendor === 'stadiamaps') {
-    return style + token;
-  }
-  return style;
-};
+export const getMapStyle = (vendor: string, styleName: string, token: string) =>
+  resolveMapTileStyle(vendor, styleName, token) ?? MAP_TILE_STYLES.default;
 
 export const isTouchDevice = () => {
   if (typeof window === 'undefined') return false;
