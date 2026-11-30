@@ -16,9 +16,9 @@ const getBasePath = () => {
 
 const data: ISiteMetadataResult = {
   siteTitle: 'Running Page',
-  siteUrl: 'https://yihong.run',
-  logo: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQTtc69JxHNcmN1ETpMUX4dozAgAN6iPjWalQ&usqp=CAU',
-  description: 'Personal site and blog',
+  siteUrl: 'https://run.yantares.cn',
+  logo: 'https://gravatar.com/avatar/7a99def28dfa1908c6197f05f0f60162dfabc6c1ef4cf5f98e9e5c47a5160079?s=256',
+  description: 'Running Record',
   navLinks: [
     {
       name: 'Summary',
@@ -26,7 +26,7 @@ const data: ISiteMetadataResult = {
     },
     {
       name: 'Blog',
-      url: 'https://github.com/yihong0618/gitblog',
+      url: 'https://yantares.cn',
     },
     {
       name: 'About',
