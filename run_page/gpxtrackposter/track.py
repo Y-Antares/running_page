@@ -246,7 +246,7 @@ class Track:
         for t in gpx.tracks:
             for s in t.segments:
                 moving_time += self._calc_moving_time(s.points, 10)
-        gpx.simplify()
+        # gpx.simplify()
         if self.length == 0:
             self._load_gpx_extensions_data(gpx)
             return
