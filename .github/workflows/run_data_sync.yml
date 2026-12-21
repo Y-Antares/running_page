@@ -35,7 +35,7 @@ concurrency:
 
 env:
   # please change to your own config.
-  RUN_TYPE: ${{ vars.RUN_TYPE || 'keep' }} # support health_auto_export/ strava_web/strava/nike/garmin/coros/garmin_cn/garmin_sync_cn_global/keep/only_gpx/only_fit/nike_to_strava/strava_to_garmin/tcx_to_garmin/strava_to_garmin_cn/garmin_to_strava/garmin_to_strava_cn/oppo/intervals_icu/db_updater, Please change the 'pass' it to your own
+  RUN_TYPE: ${{ vars.RUN_TYPE || 'garmin' }} # support health_auto_export/ strava_web/strava/nike/garmin/coros/garmin_cn/garmin_sync_cn_global/keep/only_gpx/only_fit/nike_to_strava/strava_to_garmin/tcx_to_garmin/strava_to_garmin_cn/garmin_to_strava/garmin_to_strava_cn/oppo/intervals_icu/db_updater, Please change the 'pass' it to your own
   ATHLETE: Yantares
   TITLE: Yantares Running
   MIN_GRID_DISTANCE: 5 # change min distance here
@@ -57,6 +57,8 @@ env:
 jobs:
   sync:
     name: Sync
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       SAVE_DATA_IN_GITHUB_CACHE: ${{ steps.set_output.outputs.SAVE_DATA_IN_GITHUB_CACHE }}
@@ -202,14 +204,140 @@ jobs:
             echo "No JSON exports in the configured Drive folder."
           fi
 
-      # for garmin if you want generate 'tcx' you can add --tcx command in the args.
+      - name: Prepare Garmin international sync
+        if: env.RUN_TYPE == 'garmin'
+        id: garmin_setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install garminconnect==0.3.22
+          echo "dir=$(mktemp -d "$RUNNER_TEMP/garmin.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+
       - name: Run sync Garmin script
         if: env.RUN_TYPE == 'garmin'
+        shell: bash
+        env:
+          GARMIN_SESSION: ${{ secrets.GARMIN_SECRET_STRING }}
+          GARMIN_EMAIL: ${{ secrets.GARMIN_EMAIL }}
+          GARMIN_PASSWORD: ${{ secrets.GARMIN_PASSWORD }}
+          SESSION_DIR: ${{ steps.garmin_setup.outputs.dir }}
         run: |
-          python run_page/garmin_sync.py ${{ secrets.GARMIN_SECRET_STRING }}
-        # make garmin secret string 'python run_page/get_garmin_secret.py ${email} ${password}'
-        # If you only want to sync 'type running' add args --only-run, default script is to sync all data (rides and runs).
-        # python run_page/garmin_sync.py ${{ secrets.GARMIN_SECRET_STRING }} --only-run
+          set -euo pipefail
+          umask 077
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          from garminconnect import Garmin
+
+          sys.path.insert(0, "run_page")
+          from config import GPX_FOLDER, JSON_FILE, SQL_FILE
+          from garmin_sync import add_summary_info, get_garmin_summary_infos
+          from utils import make_activities_file
+
+          def mfa():
+              raise SystemExit("::error::Garmin requires MFA. Sign in locally and replace GARMIN_SECRET_STRING.")
+
+          raw = os.environ.pop("GARMIN_SESSION", "").strip()
+          email = os.environ.pop("GARMIN_EMAIL", "").strip()
+          password = os.environ.pop("GARMIN_PASSWORD", "")
+          if not email or not password:
+              raise SystemExit("::error::Set GARMIN_EMAIL and GARMIN_PASSWORD for automatic re-login.")
+          try:
+              old = json.loads(raw)
+          except ValueError:
+              old = {}
+          if not isinstance(old, dict) or not old.get("di_refresh_token"):
+              old = {}
+          api = Garmin(email, password, is_cn=False, prompt_mfa=mfa)
+          del password
+          # 0.3.22 refreshes near expiry, retries 401 and falls back to credential login.
+          api.login(json.dumps(old) if old else None)
+          print("Garmin login verified")
+
+          def checkpoint():
+              state = json.loads(api.client.dumps())
+              if not state.get("di_token") or not state.get("di_refresh_token"):
+                  raise SystemExit("::error::Incomplete session. Existing secret was preserved.")
+              if state != old:
+                  target = Path(os.environ["SESSION_DIR"]) / "session.json"
+                  temp = target.with_suffix(".tmp")
+                  temp.write_text(json.dumps(state), encoding="utf-8")
+                  temp.replace(target)
+
+          checkpoint()
+          folder = Path(GPX_FOLDER)
+          folder.mkdir(parents=True, exist_ok=True)
+          titles = {}
+          start = downloaded = 0
+          seen = set()
+          try:
+              while True:
+                  rows = api.get_activities(start, 100)
+                  if not isinstance(rows, list):
+                      raise RuntimeError("Unexpected Garmin activity list")
+                  if not rows:
+                      break
+                  before = len(seen)
+                  for row in rows:
+                      aid = str(int(row["activityId"]))
+                      if aid in seen:
+                          continue
+                      seen.add(aid)
+                      titles[aid] = row.get("activityName") or ""
+                      path = folder / f"{aid}.gpx"
+                      if path.is_file() and path.stat().st_size:
+                          continue
+                      if row.get("hasPolyline") is False:
+                          continue
+                      data = api.download_activity(int(aid), Garmin.ActivityDownloadFormat.GPX)
+                      if not data:
+                          print(f"No GPX for {aid}")
+                          continue
+                      root = ET.fromstring(data)
+                      if root.tag.split("}")[-1] != "gpx":
+                          raise RuntimeError(f"Invalid GPX for {aid}")
+                      if root.find(".//{*}trkpt") is None:
+                          print(f"No GPS points for {aid}")
+                          continue
+                      detail = api.get_activity(aid)
+                      summary = get_garmin_summary_infos(detail, aid)
+                      titles[aid] = detail.get("activityName") or titles[aid]
+                      path.write_bytes(add_summary_info(data, summary))
+                      downloaded += 1
+                  if len(seen) == before:
+                      raise RuntimeError("Garmin returned a repeated page")
+                  start += len(rows)
+                  if len(rows) < 100:
+                      break
+          finally:
+              checkpoint()
+
+          print(f"Garmin activities: {len(seen)}, new GPX: {downloaded}")
+          if any(folder.glob("*.gpx")):
+              make_activities_file(SQL_FILE, GPX_FOLDER, JSON_FILE, activity_title_dict=titles)
+          else:
+              print("No GPX files. Keeping existing data.")
+          PY
+
+      - name: Persist refreshed Garmin session
+        if: always() && steps.garmin_setup.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GARMIN_GH_PAT }}
+          SESSION_DIR: ${{ steps.garmin_setup.outputs.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SESSION_DIR:?Missing session directory}"
+          trap 'rm -f -- "$SESSION_DIR/session.json" "$SESSION_DIR/session.tmp"; rmdir "$SESSION_DIR"' EXIT
+          if [[ -s "$SESSION_DIR/session.json" ]]; then
+            : "${GH_TOKEN:?Set GARMIN_GH_PAT with repository Secrets write permission}"
+            gh secret set GARMIN_SECRET_STRING --repo "$GITHUB_REPOSITORY" < "$SESSION_DIR/session.json"
+            echo "Garmin session saved for subsequent runs."
+          fi
 
       - name: Run sync Garmin CN script
         if: env.RUN_TYPE == 'garmin_cn'
@@ -337,8 +465,10 @@ jobs:
           git config --local user.email 'action@github.com'
           git config --local user.name 'GitHub Action'
           git add .
-          git commit -m 'update new runs' || echo 'nothing to commit'
-          git push || echo 'nothing to push'
+          if ! git diff --cached --quiet; then
+            git commit -m 'update new runs'
+            git push
+          fi
 
       - name: Set Output
         id: set_output
